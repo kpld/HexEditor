@@ -61,9 +61,16 @@ class CAboutWnd : public SHostWnd
         const SStringW strDim = Clr(c.crTextDim);
         const SStringW strBtnSkin =
             bDark ? SStringW(L"skin_find_btn_dark") : SStringW(L"skin_find_btn");
+        const SStringW strFrameSkin =
+            bDark ? SStringW(L"skin_about_frame_dark") : SStringW(L"skin_about_frame");
 
+        // root 的 4px margin 由 ncskin 画边框+阴影，客户区仍是主题内容色。
         if (SWindow *pRoot = GetRoot())
+        {
             pRoot->SetAttribute(L"colorBkgnd", strContent);
+            pRoot->SetAttribute(L"colorBorder", strBorder);
+            pRoot->SetAttribute(L"ncskin", strFrameSkin);
+        }
 
         if (SWindow *p = FindChildByName(L"caption"))
             p->SetAttribute(L"colorBkgnd", strCaption);

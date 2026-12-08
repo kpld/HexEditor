@@ -15,6 +15,7 @@
 
 #include "I18n.h"
 #include "Theme.h"
+#include "GlyphCompat.h"
 
 using namespace SOUI;
 
@@ -87,6 +88,7 @@ class CPromptWnd : public SHostDialog
             p->SetWindowText(I18n::T(L"确定"));
         if (SWindow *p = FindChildByName(L"btn_cancel"))
             p->SetWindowText(I18n::T(L"取消"));
+        GlyphCompat::ApplyClose(GetRoot()); // 非 Win 下关闭按钮 PUA → ×
         if (SEdit *p = FindChildByName2<SEdit>(L"edit_value"))
         {
             p->SetWindowText(m_def.c_str());

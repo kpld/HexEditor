@@ -118,7 +118,9 @@ target_link_libraries(HexEditor PRIVATE soui4)
 
 if(MSVC)
     target_compile_options(HexEditor PRIVATE /utf-8)
-else()
+elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    # -fpermissive 是 GCC 专属选项，AppleClang/Clang 不认（会直接报
+    # "unknown argument: '-fpermissive'" 编译失败）。macOS 上不需要它。
     target_compile_options(HexEditor PRIVATE -fpermissive)
 endif()
 

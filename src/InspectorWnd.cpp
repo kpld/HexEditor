@@ -58,6 +58,7 @@ void CInspectorWnd::ApplyTheme(const STheme &th)
         p->SetAttribute(L"colorText", strTitle);
     if (SWindow *p = FindChildByName(L"btn_close"))
         p->SetAttribute(L"colorText", strGlyph);
+    GlyphCompat::ApplyClose(GetRoot()); // 非 Win 下关闭按钮 PUA → ×
 
     // 分隔线（SHrLine 识别的是 colorLine，不是 colorBorder）
     const wchar_t *arrHr[] = {L"hr0", L"hr1", L"hr2", L"hr3"};

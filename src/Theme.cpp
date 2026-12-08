@@ -92,10 +92,14 @@ std::wstring IniPathImpl()
     TCHAR szPath[MAX_PATH] = {0};
     ::GetModuleFileName(NULL, szPath, MAX_PATH);
     std::wstring str = szPath;
-    size_t nPos = str.find_last_of(L'\\');
+    // Linux/macOS 路径分隔符是 '/'，Windows 是 '\\'。
+    // 原来只找 '\\'，非 Windows 下 find_last_of 返回 npos，
+    // 拼出来的 ini 路径变成 "<exe完整路径>\HexEditor.ini"（非法路径），
+    // 导致语言/主题设置写不进去，重启又回到默认——必须两个都认。
+    size_t nPos = str.find_last_of(L"\\/");
     if (nPos != std::wstring::npos)
         str = str.substr(0, nPos);
-    return str + L"\\HexEditor.ini";
+    return str + L"/HexEditor.ini";
 }
 } // namespace
 

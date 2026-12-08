@@ -14,6 +14,7 @@
 
 #include "I18n.h"
 #include "Theme.h"
+#include "GlyphCompat.h"
 
 using namespace SOUI;
 
@@ -110,6 +111,7 @@ class CFindWnd : public SHostWnd
             p->SetAttribute(L"colorText", strTitle);
         if (SWindow *p = FindChildByName(L"btn_close"))
             p->SetAttribute(L"colorText", strGlyph);
+        GlyphCompat::ApplyClose(GetRoot()); // 非 Win 下关闭按钮 PUA → ×
         // 分隔线（SHrLine 识别的是 colorLine，不是 colorBorder）
         if (SWindow *p = FindChildByName(L"hr0"))
             p->SetAttribute(L"colorLine", strBorder);

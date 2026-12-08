@@ -2,7 +2,9 @@
 <SOUI name="mainWindow" title="@string/title" smallIcon="ICON_APP:16" bigIcon="ICON_APP:32"
       width="1100" height="740" resizable="1" wndType="appMain" translucent="0"
       margin="6,6,6,6" minsize="640,480" sendWheel2Hover="1">
-  <root skin="_skin.sys.wnd.bkgnd" layout="vbox" interval="0" inset="1,1,1,1">
+  <!-- 不用 _skin.sys.wnd.bkgnd：那是浅色底皮肤，会盖住 ApplyChromeTheme()
+       下发的 colorBkgnd。深色模式下隐藏工具栏/状态栏露出的空隙会变成白条。 -->
+  <root colorBkgnd="#ffffff" layout="vbox" interval="0" inset="1,1,1,1">
 
     <!-- ==================== 标题栏 ==================== -->
     <caption name="caption" size="-2,32" layout="hbox" gravity="center" interval="6" padding="8,0,0,0" colorBkgnd="#eef1f5">
@@ -31,8 +33,10 @@
     </menubar>
 
     <!-- ==================== 工具栏 ==================== -->
+    <!-- display="0"：隐藏时不参与 vbox 测量，避免出现一条 38px 空白占位；
+         CodeEditor / CodeEditor2 的工具栏也是这么配的。 -->
     <window name="toolbar" size="-2,38" layout="hbox" interval="2" padding="6,3,6,3" gravity="center"
-            colorBkgnd="#f7f8fa">
+            colorBkgnd="#f7f8fa" display="0">
       <button name="tb_new" size="30,30" skin="skin_tb_btn" font="face:Segoe MDL2 Assets,size:15" tip="新建 (Ctrl+N)">&#xE8A5;</button>
       <button name="tb_open" size="30,30" skin="skin_tb_btn" font="face:Segoe MDL2 Assets,size:15" tip="打开 (Ctrl+O)">&#xE8E5;</button>
       <button name="tb_save" size="30,30" skin="skin_tb_btn" font="face:Segoe MDL2 Assets,size:15" tip="保存 (Ctrl+S)">&#xE74E;</button>
@@ -108,8 +112,8 @@
               font="face:Segoe MDL2 Assets,size:10" colorText="#3a3f45"
               colorBkgnd="#f0f2f5" tip="查看右侧的标签">&#xE76C;</button>
       <button name="tab_list_files" size="22,26" show="1" skin="skin_tb_btn"
-              font="face:Segoe MDL2 Assets,size:9" colorText="#3a3f45"
-              colorBkgnd="#f0f2f5" tip="打开的文件列表">&#xE70D;</button>
+              font="size:12" colorText="#3a3f45"
+              colorBkgnd="#f0f2f5" tip="打开的文件列表">&#9776;</button>
     </window>
 
     <!-- 查找 / 替换 / 转到 已改为独立非模态浮窗（CFindWnd，XML_FIND），

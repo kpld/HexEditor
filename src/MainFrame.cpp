@@ -6,6 +6,7 @@
 #include "resource.h"
 #include "I18n.h"
 #include "CrtCompat.h" // 非 Win 平台补齐 _wcstoi64 等 MSVC 专有 CRT（Win 下为空）
+#include "GlyphCompat.h" // 非 Win 平台替换 Segoe MDL2 PUA 字形（Win 下空操作）
 #ifndef _WIN32
 #include "PromptWnd.h" // 非 Win 用 SOUI 自绘输入框（替代原生 CreateWindowExW 输入框）
 #endif
@@ -895,6 +896,8 @@ BOOL CMainFrame::OnInitDialog(HWND hWnd, LPARAM lParam)
     UpdateInspector();
     UpdateTitle();
     UpdateCaptionButtons();
+    // 非 Windows 下把 XML 写死的 Segoe MDL2 PUA 字形换成通用符号（Windows 下空操作）
+    GlyphCompat::ApplyMain(GetRoot());
     SyncModeUi();
     SyncBprCombo(16);
     // 恢复上次的配色（浅色 / 深色），并立即应用到十六进制区和窗口外框
@@ -1068,32 +1071,11 @@ void CMainFrame::MaximizeToWorkArea()
 // 延迟重排：此时 SOUI 已按新尺寸完成布局，各种窗口矩形都是新的。
 LRESULT CMainFrame::OnDeferredInspectorLayout(UINT, WPARAM, LPARAM)
 {
-    // 缩放后 SOUI 的 vbox 不会正确给 mainarea 让出状态栏（实测：mainarea 被
-    // 撑到窗口底部 739，statusbar 仍停在旧宽度 1100，两者重叠）。这里手工
-    // 把状态栏贴到底部全宽，mainarea 截止到状态栏上沿，再交给下面的
-    // LayoutTabStrip / LayoutInspectorDock。
-    CRect rcCli = GetClientRect();
-    SWindow *pSB = FindChildByName2<SWindow>(L"statusbar");
-    if (pSB && m_pHex)
-    {
-        CRect rsb = pSB->GetWindowRect();
-        int sbH = rsb.Height();
-        if (sbH <= 0)
-            sbH = 24;
-        CRect rsbNew(0, rcCli.bottom - sbH, rcCli.right, rcCli.bottom);
-        pSB->Move(&rsbNew);
-
-        SWindow *pArea = m_pHex->GetParent();
-        CRect ra = pArea->GetWindowRect();
-        ra.right = rcCli.right - 1;
-        ra.bottom = rsbNew.top;
-        pArea->Move(&ra);
-    }
-    // 标签条子项（含 mainarea 让位；内部也会重贴检查器）
+    // 缩放后 SOUI 的 vbox 与 float 子窗口不同步：先钉状态栏，再按当前
+    // 条带可见性重算 mainarea；不再用“状态栏恒显示”的旧假设。
+    SnapStatusBar();
     LayoutTabStrip();
-    // 标签条未创建时 LayoutTabStrip 会提前返回，这里兜底保证检查器仍会重贴
-    if (IsInspectorDocked())
-        LayoutInspectorDock();
+    RelayoutMainArea();
     return 0;
 }
 
@@ -1104,20 +1086,21 @@ LRESULT CMainFrame::OnDeferredInspectorLayout(UINT, WPARAM, LPARAM)
 // ---------------------------------------------------------------------------
 void CMainFrame::LayoutTabStrip()
 {
-    if (!m_pTabFilesEx || !m_pTabBarWrap)
+    if (!m_pTabFilesEx || !m_pTabBarWrap || !m_pTabBarWrap->IsVisible(TRUE))
         return;
     CRect rcWrap = m_pTabBarWrap->GetWindowRect(); // 宿主客户区系
     int cx = rcWrap.Width();
     if (cx < 100)
         return; // 容器矩形未收敛
     // 标签条显示后 vbox 不会自动给 mainarea 让位（运行时 display 切换的
-    // 老问题）——手动把 mainarea（hexview 的父容器）下移 26px 并压缩高度，
-    // 否则 dock 的检查器仍按旧 mainarea 顶停靠、盖住标签条。
+    // 老问题）——手动把 mainarea（hexview 的父容器）顶对齐标签条底并压缩高度。
+    // 注意双向判断：隐藏工具栏后标签条整体上移，mainarea 也必须跟着上移；
+    // 只判断 rcArea.top < rcWrap.bottom 会留下一条空白带。
     SWindow *pArea = m_pHex ? m_pHex->GetParent() : NULL;
     if (pArea)
     {
         CRect rcArea = pArea->GetWindowRect();
-        if (rcArea.top < rcWrap.bottom) // mainarea 顶尚未让出标签条空间
+        if (rcArea.top != rcWrap.bottom) // mainarea 顶未对齐标签条底
         {
             CRect rcNew(rcArea.left, rcWrap.bottom, rcArea.right, rcArea.bottom);
             pArea->Move(&rcNew);
@@ -1220,16 +1203,35 @@ void CMainFrame::OnCloseBtn()
 // ---------------------------------------------------------------------------
 // 菜单弹出前刷新勾选 / 禁用状态
 // ---------------------------------------------------------------------------
+// menubar 配了 useMenuEx="1"，下拉弹层是 SOUI 自绘 SMenuEx。
+// 以前这里只取 GetMenu()（原生 HMENU 路径），在 useMenuEx 下恒为 NULL，
+// 所以 UpdateMenuStates() 的 Check/Enable 全部落空，菜单停留在 XML 的静态 check 值。
 static void MenuCheck(SMenuBar *pBar, int iMenu, UINT idItem, BOOL bCheck)
 {
-    SMenu *p = pBar ? pBar->GetMenu(iMenu) : NULL;
+    if (!pBar)
+        return;
+    SMenuEx *pEx = pBar->GetMenuEx(iMenu);
+    if (pEx)
+    {
+        pEx->CheckMenuItem(idItem, MF_BYCOMMAND | (bCheck ? MF_CHECKED : MF_UNCHECKED));
+        return;
+    }
+    SMenu *p = pBar->GetMenu(iMenu);
     if (p)
         p->CheckMenuItem(idItem, MF_BYCOMMAND | (bCheck ? MF_CHECKED : MF_UNCHECKED));
 }
 
 static void MenuEnable(SMenuBar *pBar, int iMenu, UINT idItem, BOOL bEnable)
 {
-    SMenu *p = pBar ? pBar->GetMenu(iMenu) : NULL;
+    if (!pBar)
+        return;
+    SMenuEx *pEx = pBar->GetMenuEx(iMenu);
+    if (pEx)
+    {
+        pEx->EnableMenuItem(idItem, MF_BYCOMMAND | (bEnable ? MF_ENABLED : MF_GRAYED));
+        return;
+    }
+    SMenu *p = pBar->GetMenu(iMenu);
     if (p)
         p->EnableMenuItem(idItem, MF_BYCOMMAND | (bEnable ? MF_ENABLED : MF_GRAYED));
 }
@@ -1271,6 +1273,8 @@ void CMainFrame::UpdateMenuStates()
               m_pInspWnd && ::IsWindow(m_pInspWnd->m_hWnd) && ::IsWindowVisible(m_pInspWnd->m_hWnd));
     MenuCheck(pBar, 2, IDM_VIEW_STATUSBAR, m_pStatusBar && m_pStatusBar->IsVisible(TRUE));
     MenuCheck(pBar, 2, IDM_VIEW_TOOLBAR, m_pToolbar && m_pToolbar->IsVisible(TRUE));
+    MenuCheck(pBar, 2, IDM_VIEW_THEME_LIGHT, m_nTheme == Theme::LIGHT);
+    MenuCheck(pBar, 2, IDM_VIEW_THEME_DARK, m_nTheme == Theme::DARK);
     MenuCheck(pBar, 2, IDM_VIEW_LANG_ZH, I18n::Current() == I18n::ZH);
     MenuCheck(pBar, 2, IDM_VIEW_LANG_EN, I18n::Current() == I18n::EN);
 
@@ -1825,17 +1829,66 @@ void CMainFrame::RememberBpr(int nBpr)
 
 void CMainFrame::SnapStatusBar()
 {
-    // 状态栏永远钉在主窗口客户区最底部（24px 高、全宽）。
-    // mainarea 被 LayoutTabStrip Move 成 float 后，vbox 布局跳过它，
-    // relayout 时状态栏会被排到工具栏下方（跑上面去）。
+    // 状态栏永远钉在主窗口客户区最底部（全宽）。隐藏时这里直接跳过，
+    // 否则 Move 会把隐藏窗口也标成 float，并给底部留下一条假占位。
     SWindow *pStatus = m_pStatusBar;
-    if (pStatus && pStatus->IsVisible(TRUE))
+    if (!pStatus || !pStatus->IsVisible(TRUE))
+        return;
+
+    CRect rcRoot;
+    ::GetClientRect(m_hWnd, &rcRoot);
+    int cy = pStatus->GetWindowRect().Height();
+    if (cy <= 0)
+        cy = 24;
+    CRect rcS(rcRoot.left, rcRoot.bottom - cy, rcRoot.right, rcRoot.bottom);
+    pStatus->Move(&rcS);
+}
+
+void CMainFrame::RelayoutMainArea()
+{
+    // mainarea / hexview 被 LayoutTabStrip、ShowTabStrip 等 Move 成 float，
+    // SOUI 的 vbox 之后会跳过它们。因此工具栏/状态栏显隐、无文件打开、
+    // 窗口缩放之后都必须按“当前可见条带”重新计算编辑区上下边界，
+    // 不能靠增量 ±26/±24，否则会残留白条或让编辑区少一截。
+    if (!m_pHex)
+        return;
+    SWindow *pArea = m_pHex->GetParent();
+    if (!pArea)
+        return;
+
+    CRect rcCli = GetClientRect();
+    SWindow *pTopRef = NULL;
+    if (m_pTabBarWrap && m_pTabBarWrap->IsVisible(TRUE))
+        pTopRef = m_pTabBarWrap;
+    else if (m_pToolbar && m_pToolbar->IsVisible(TRUE))
+        pTopRef = m_pToolbar;
+    else
+        pTopRef = FindChildByName(L"menubar");
+
+    int nTop = pTopRef ? pTopRef->GetWindowRect().bottom : rcCli.top + 1;
+    int nBottom = rcCli.bottom - 1; // root inset=1
+    if (m_pStatusBar && m_pStatusBar->IsVisible(TRUE))
+        nBottom = m_pStatusBar->GetWindowRect().top;
+    if (nBottom <= nTop)
+        return;
+
+    CRect rcArea = pArea->GetWindowRect();
+    CRect rcNew(rcArea.left, nTop, rcCli.right - 1, nBottom);
+    if (rcArea.left != rcNew.left || rcArea.top != rcNew.top ||
+        rcArea.right != rcNew.right || rcArea.bottom != rcNew.bottom)
     {
-        CRect rcRoot;
-        ::GetClientRect(m_hWnd, &rcRoot);
-        CRect rcS(rcRoot.left, rcRoot.bottom - 24, rcRoot.right, rcRoot.bottom);
-        pStatus->Move(&rcS);
+        pArea->Move(&rcNew);
     }
+
+    CRect rcHex = rcNew;
+    if (IsInspectorDocked())
+    {
+        int nInspW = max(180, min(m_cxInspUser, rcNew.Width() * 4 / 5));
+        rcHex.right = rcNew.right - nInspW;
+    }
+    m_pHex->Move(&rcHex);
+    if (IsInspectorDocked())
+        LayoutInspectorDock();
 }
 
 void CMainFrame::ShowTabStrip()
@@ -1861,43 +1914,17 @@ void CMainFrame::ShowTabStrip()
             UpdateTabScrollButtons();
             // 状态栏钉回窗口最底部（mainarea 为 float 后 vbox 排布不可靠）
             SnapStatusBar();
+            RelayoutMainArea();
         }
     }
     if (m_pTabFilesEx && bShow)
         UpdateTabScrollButtons();
-    // 标签条隐藏（全关闭/无文件）时把 mainarea 恢复全高：mainarea 此前被
-    // LayoutTabStrip Move 成浮动定位，SOUI vbox 不会自动还原（跳过 float）。
-    // top 上移 26px、bottom 延伸到状态栏顶——只移 top 会把下方状态栏顶上去。
+    // 标签条隐藏（全关闭/无文件）时按“没有标签条”重算编辑区；mainarea
+    // 已被 Move 成 float，vbox 不会自动还原，不能用增量 top-26。
     if (!bShow)
     {
-        SWindow *pArea = m_pHex ? m_pHex->GetParent() : NULL;
-        if (pArea)
-        {
-            CRect rcArea = pArea->GetWindowRect();
-            // 状态栏顶 = mainarea 的 bottom 边界（状态栏永远在最下方）
-            SWindow *pStatus = m_pStatusBar; // OnInitDialog 已缓存
-            int nBottom = rcArea.bottom;
-            if (pStatus && pStatus->IsVisible(TRUE))
-                nBottom = pStatus->GetWindowRect().top;
-            CRect rcNew(rcArea.left, rcArea.top - 26, rcArea.right, nBottom);
-            pArea->Move(&rcNew);
-            if (m_pHex)
-            {
-                CRect rcHex;
-                if (IsInspectorDocked())
-                {
-                    int nInspW = max(180, min(m_cxInspUser, rcNew.Width() * 4 / 5));
-                    rcHex = CRect(rcNew.left, rcNew.top, rcNew.right - nInspW, rcNew.bottom);
-                }
-                else
-                    rcHex = rcNew;
-                m_pHex->Move(&rcHex);
-            }
-            if (IsInspectorDocked())
-                LayoutInspectorDock();
-            // 状态栏钉回最底部（vbox 对 float mainarea 的排布不可靠）
-            SnapStatusBar();
-        }
+        SnapStatusBar();
+        RelayoutMainArea();
     }
 }
 
@@ -2513,7 +2540,7 @@ void CMainFrame::SyncModeUi()
     if (pBtn && m_pHex)
     {
         bool bIns = m_pHex->IsInsertMode();
-        pBtn->SetWindowText(bIns ? L"\xE710" : L"\xE70F");
+        pBtn->SetWindowText(GlyphCompat::ModeGlyph(bIns));
     }
     if (m_pTxtMode && m_pHex)
         m_pTxtMode->SetWindowText(m_pHex->IsInsertMode() ? I18n::T(L"模式: 插入") : I18n::T(L"模式: 覆盖"));
@@ -2534,6 +2561,14 @@ void CMainFrame::OnActToggleStatusBar()
     BOOL bShow = !m_pStatusBar->IsVisible(TRUE);
     m_pStatusBar->SetAttribute(L"display", bShow ? L"1" : L"0");
     m_pStatusBar->SetVisible(bShow, TRUE);
+
+    if (GetRoot())
+    {
+        GetRoot()->RequestRelayout();
+        GetRoot()->UpdateLayout();
+    }
+    SnapStatusBar();
+    RelayoutMainArea();
 }
 
 void CMainFrame::OnActToggleToolbar()
@@ -2543,6 +2578,19 @@ void CMainFrame::OnActToggleToolbar()
     BOOL bShow = !m_pToolbar->IsVisible(TRUE);
     m_pToolbar->SetAttribute(L"display", bShow ? L"1" : L"0");
     m_pToolbar->SetVisible(bShow, TRUE);
+
+    // 标签条 / mainarea / 三个滚动按钮已被 LayoutTabStrip Move 成 float，
+    // vbox 不会自动重排它们。工具栏显隐后必须强制同步布局，再把这些浮层
+    // 重新贴到新的标签条矩形上，否则按钮消失但会留下一条空白带。
+    if (GetRoot())
+    {
+        GetRoot()->RequestRelayout();
+        GetRoot()->UpdateLayout();
+    }
+    LayoutTabStrip();
+    UpdateTabScrollButtons();
+    SnapStatusBar();
+    RelayoutMainArea();
 }
 
 // ---------------------------------------------------------------------------

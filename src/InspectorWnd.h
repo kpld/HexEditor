@@ -16,6 +16,7 @@
 #include <core/SHostWnd.h>
 
 #include "Theme.h"
+#include "GlyphCompat.h"
 
 using namespace SOUI;
 

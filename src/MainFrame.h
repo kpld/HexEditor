@@ -206,6 +206,7 @@ class CMainFrame : public SHostWnd, public IHexViewListener, public IFindWndList
     int TabStripContentWidth() const;           // 标签条内容自然总宽（未裁剪测量）
     void LayoutTabStrip();                      // 手动布局标签条四个子窗口
     void SnapStatusBar();                        // 状态栏钉回主窗口最底部
+    void RelayoutMainArea();                     // 按当前工具栏/标签条/状态栏可见性重算编辑区
     bool ApplyBprText(const SStringT &str, bool bCommit); // 解析并应用每行字节数
 
     // ---- 查找 / 转到栏 ----

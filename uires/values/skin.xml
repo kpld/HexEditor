@@ -33,6 +33,23 @@
              pushdown="#2a2a2e" pushdownBorder="#6a6a72"
              disable="#2a2a2e" disableBorder="#3a3a3e"/>
 
+  <!-- 关于窗口边框 + 阴影：由 SOUI 渲染层画的 shape skin，不依赖平台 DWM 阴影。
+       about.xml 的 root 用 margin="4,4,4,4" 让出 4px 非客户区，再挂 ncskin=这个。 -->
+  <shape name="skin_about_frame" shape="rectangle">
+    <size width="440" height="264" />
+    <corners radius="2" />
+    <solid color="#FFFFFF" />
+    <stroke style="solid" width="1" color="#9AA4B2" />
+    <shadow dx="0" dy="2" sigmaX="5" sigmaY="5" color="#66000000" />
+  </shape>
+  <shape name="skin_about_frame_dark" shape="rectangle">
+    <size width="440" height="264" />
+    <corners radius="2" />
+    <solid color="#252526" />
+    <stroke style="solid" width="1" color="#555558" />
+    <shadow dx="0" dy="2" sigmaX="6" sigmaY="6" color="#99000000" />
+  </shape>
+
   <!-- 标题栏应用图标（SVG，Skia 下 HICON 的 DrawIconEx 画不出来，改用位图/矢量） -->
   <imglist name="skin_app_icon" src="svg:app_icon" states="1" />
 

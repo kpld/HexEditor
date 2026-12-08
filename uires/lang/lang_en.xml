@@ -133,7 +133,7 @@
     <!-- ==================== 关于 / 快捷键 ==================== -->
     <message><source>HexEditor 1.0&#10;&#10;基于 SOUI4 的十六进制编辑器&#10;</source><translation>HexEditor 1.0&#10;&#10;A hex editor built on SOUI4&#10;</translation></message>
     <message><source>· 只读 mmap + 页覆盖层，超大文件秒开&#10;</source><translation>· Read-only mmap + page overlay: huge files open instantly&#10;</translation></message>
-    <message><source>· Piece 表描述逻辑流，插入/删除无需搬移数据&#10;</source><translation>· Piece table describes the logical stream; insert/delete without moving data&#10;</translation></message>
+    <message><source>· Piece 表描述逻辑流，插入/删除无需搬移数据&#10;</source><translation>· Piece table tracks edits; insert/delete without moving data&#10;</translation></message>
     <message><source>· 多级撤销/重做、后台查找、数据检查器</source><translation>· Multi-level undo/redo, background search, data inspector</translation></message>
     <message><source>关于 HexEditor</source><translation>About HexEditor</translation></message>
     <message><source>基于 SOUI4 的十六进制编辑器</source><translation>A hex editor built on SOUI4</translation></message>
