@@ -166,3 +166,27 @@ if(EXISTS ${HEX_UIRES_DIR}/uires.idx)
         COMMENT "sync uires")
     add_dependencies(HexEditor hexeditor-uires)
 endif()
+
+# ---------------------------------------------------------------------------
+# 模型单元测试（不依赖 UI）：cmake --build . --target hexeditor-test 后运行
+# ---------------------------------------------------------------------------
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_model.cpp)
+add_executable(hexeditor-test tools/test_model.cpp src/HexFileModel.cpp)
+target_include_directories(hexeditor-test PRIVATE ${HEX_SRC_DIR})
+if(NOT WIN32)
+    target_include_directories(hexeditor-test PRIVATE ${SOUI4_ROOT}/swinx/include)
+    # 测试文件直接调用 Win32 文件 API，非 Windows 下实现在 swinx 里，必须链接
+    target_link_libraries(hexeditor-test PRIVATE swinx)
+endif()
+if(MSVC)
+    target_compile_options(hexeditor-test PRIVATE /utf-8)
+endif()
+set_target_properties(hexeditor-test PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${_HEX_OUT_DIR}
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE ${_HEX_OUT_DIR}
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG ${_HEX_OUT_DIR}
+    CXX_STANDARD 17
+    CXX_STANDARD_REQUIRED ON)
+else()
+    message(STATUS "tools/test_model.cpp not found, skipping the hexeditor-test target")
+endif()
