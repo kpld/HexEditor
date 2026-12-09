@@ -702,11 +702,13 @@ bool HexFileModel::Delete(u64 pos, u64 len)
     rec.type = UndoRec::DEL;
     rec.pos = pos;
     rec.len = len;
-    if (len <= 1024 * 1024)
-    {
-        rec.data.assign(len, 0);
-        Read(pos, &rec.data[0], len);
-    }
+    // 撤销记录保存被删区间对应的 Piece 引用，不拷贝数据（旧实现只在
+    // len <= 1MB 时快照字节，超过上限的删除撤销时恢复不出任何内容）。
+    // 引用安全性：被删区间从 Piece 表摘除后即不可达，后续 Write 只能经
+    // 存活 Piece 触及 mmap / 页覆盖层 / store，不会改到这批字节；而覆盖层
+    // 页与 store 只在 Open / ClearEdits 时整体清空，那两处同时清空撤销栈，
+    // 因此记录存续期间引用不会悬空。Truncate 经由 Delete，同样受益，
+    // 且不需要为超大文件尾部预先拷贝一份快照。
 
     u64 end = pos + len;
     std::vector<Piece> out;
@@ -719,6 +721,20 @@ bool HexFileModel::Delete(u64 pos, u64 len)
         {
             out.push_back(p); // 与区间无交
             continue;
+        }
+        // 落在删除区间内的部分：把对应的 Piece 引用记入撤销记录
+        {
+            u64 delStart = p.logicalStart < pos ? pos : p.logicalStart;
+            u64 delEnd = pEnd > end ? end : pEnd;
+            if (delEnd > delStart)
+            {
+                Piece gone;
+                gone.logicalStart = delStart;
+                gone.srcOff = p.srcOff + (delStart - p.logicalStart);
+                gone.length = delEnd - delStart;
+                gone.bInsert = p.bInsert;
+                rec.pieces.push_back(gone);
+            }
         }
         if (p.logicalStart < pos)
         {
@@ -800,8 +816,8 @@ bool HexFileModel::Undo()
             RemoveInsertPieces(r.pos, r.len, r.storeOff);
             break;
         case UndoRec::DEL:
-            if (!r.data.empty())
-                Insert(r.pos, &r.data[0], (u64)r.data.size());
+            if (!r.pieces.empty())
+                RestorePieces(r.pos, r.pieces);
             break;
         }
     }
@@ -843,6 +859,29 @@ bool HexFileModel::Redo()
     m_undoStack.push_back(group);
     m_bModified = true;
     return true;
+}
+
+void HexFileModel::RestorePieces(u64 pos, const std::vector<Piece> &pieces)
+{
+    if (pieces.empty())
+        return;
+    // 起点落在某个 Piece 内部：先拆成左右两段（与 Insert 相同的前置处理）
+    int idx = FindPiece(pos);
+    if (idx >= 0 && pos > m_pieces[idx].logicalStart)
+        SplitPiece(idx, pos);
+    // 拼回位置：第一段 logicalStart >= pos 的 Piece 之前
+    size_t insAt = m_pieces.size();
+    for (size_t i = 0; i < m_pieces.size(); i++)
+    {
+        if (m_pieces[i].logicalStart >= pos)
+        {
+            insAt = i;
+            break;
+        }
+    }
+    m_pieces.insert(m_pieces.begin() + insAt, pieces.begin(), pieces.end());
+    RebuildPieces();
+    MergePieces();
 }
 
 // 快速保存：纯覆盖编辑（逻辑流 = 原文件、长度不变）时，只把 overlay 里的
@@ -898,8 +937,50 @@ bool HexFileModel::SaveOverwriteInPlace(const std::wstring &dst)
     m_strSavePath = path;
     return true;
 #else
-    (void)dst;
-    return false; // 非 Windows 暂走整文件重写
+    // POSIX：只读 MAP_PRIVATE 映射不妨碍用另一个 fd 读写同一文件（私有性
+    // 只针对经映射本身的写）。逐页 pwrite 脏页（最后一页只写文件逻辑范围
+    // 内的字节，与 Windows 分支一致），fsync 落盘后关闭，再重开映射。
+    // 任何一步失败返回 false，由 Save 回退整文件重写，契约同 Windows。
+    int fd = open(Narrow(dst).c_str(), O_RDWR);
+    if (fd < 0)
+        return false;
+    bool ok = true;
+    for (std::map<u64, PagePtr>::const_iterator it = m_overlay.begin(); it != m_overlay.end(); ++it)
+    {
+        u64 pageOff = it->first * PAGE_SIZE;
+        if (pageOff >= m_baseSize)
+            continue;
+        u64 n = m_baseSize - pageOff;
+        if (n > PAGE_SIZE)
+            n = PAGE_SIZE;
+        const u8 *p = it->second.get();
+        u64 done = 0;
+        while (done < n)
+        {
+            ssize_t w = pwrite(fd, p + done, (size_t)(n - done), (off_t)(pageOff + done));
+            if (w <= 0)
+            {
+                ok = false;
+                break;
+            }
+            done += (u64)w;
+        }
+        if (!ok)
+            break;
+    }
+    if (ok && fsync(fd) != 0)
+        ok = false;
+    close(fd);
+    if (!ok)
+        return false;
+
+    // 重新映射：让内存视图与磁盘一致，同时清空编辑历史（同 Windows 分支）
+    m_mmap.Close();
+    std::wstring path = dst;
+    if (!Open(path.c_str()))
+        return false;
+    m_strSavePath = path;
+    return true;
 #endif
 }
 

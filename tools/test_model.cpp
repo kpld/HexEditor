@@ -362,6 +362,34 @@ int wmain(int argc, wchar_t **argv)
 
 
     // ------------------------------------------------------------------
+    // 回归：>1MB 删除的撤销/重做。旧实现 Delete 只在 len <= 1MB 时快照
+    // 被删字节，更大的删除撤销时恢复不出任何内容（数据丢失）。修复后 DEL
+    // 记录保存被删区间的 Piece 引用，撤销应逐字节恢复、重做应再次删除。
+    // ------------------------------------------------------------------
+    {
+        const size_t BN = 3 * 1024 * 1024 + 123; // 3MB 多一点
+        makeFile(pathBig, BN, 777);
+        HexFileModel m3;
+        RefModel ref3;
+        CHECK(m3.Open(pathBig), "大删除回归：打开 3MB 文件");
+        readWholeFile(pathBig, ref3.buf);
+        std::vector<u8> orig = ref3.buf;
+        const u64 delPos = 512 * 1024;
+        const u64 delLen = 2 * 1024 * 1024; // 2MB > 1MB 旧快照上限
+        m3.BeginUndo();
+        m3.Delete(delPos, delLen);
+        m3.EndUndo();
+        ref3.Delete(delPos, delLen);
+        CHECK(compareFull(m3, ref3.buf), "大删除回归：删除后全流一致");
+        CHECK(m3.Undo(), "大删除回归：撤销有记录");
+        CHECK(compareFull(m3, orig), "大删除回归：撤销后逐字节恢复");
+        CHECK(m3.Redo(), "大删除回归：重做有记录");
+        CHECK(compareFull(m3, ref3.buf), "大删除回归：重做后全流一致");
+        m3.Close();
+        DeleteFileW(pathBig);
+    }
+
+    // ------------------------------------------------------------------
     // 大文件秒开
     // ------------------------------------------------------------------
     {
@@ -434,6 +462,7 @@ int wmain(int argc, wchar_t **argv)
         ULONGLONG t1 = GetTickCount64();
         printf("512MB 纯覆盖保存（脏页回写）用时 %llu ms\n", (unsigned long long)(t1 - t0));
         CHECK(bSave, "快速保存：Save 成功");
+        CHECK(m.LastSaveWasFast(), "快速保存：主保存走了脏页回写快速路径");
         CHECK(!m.IsModified(), "快速保存：保存后清除修改标志");
         CHECK(m.Size() == SZ, "快速保存：文件大小不变");
 

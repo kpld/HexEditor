@@ -197,8 +197,11 @@ class HexFileModel
         } type;
         u64 pos;
         u64 len;
-        std::vector<u8> data;    /**< OVR: 原数据 / DEL: 被删数据 */
+        std::vector<u8> data;    /**< OVR: 原数据 */
         std::vector<u8> newData; /**< OVR: 新写数据 */
+        std::vector<Piece> pieces; /**< DEL: 被删区间对应的 Piece 列表。撤销时原样
+                                        拼回，不拷贝数据：被删内容在 mmap / store /
+                                        页覆盖层中仍存活且已不可达（见 Delete 实现） */
         u64 storeOff;            /**< INS: 数据在 store 中的偏移 */
         u64 oldSize;             /**< OVR: 操作前逻辑大小 */
         u64 newSize;             /**< OVR: 操作后逻辑大小 */
@@ -232,6 +235,8 @@ class HexFileModel
     bool SaveOverwriteInPlace(const std::wstring &dst);
     /** 移除一条插入记录对应的（可能已被拆分的）插入 Piece，返回移除的字节数 */
     u64 RemoveInsertPieces(u64 pos, u64 len, u64 storeOff);
+    /** 撤销删除：把 DEL 记录保存的 Piece 列表原样拼回逻辑流的 pos 处 */
+    void RestorePieces(u64 pos, const std::vector<Piece> &pieces);
     /** 合并相邻且连续的同类 Piece，抑制碎片 */
     void MergePieces();
 
