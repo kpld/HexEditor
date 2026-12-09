@@ -186,8 +186,9 @@ if(HEXEDITOR_USE_RUST_CORE)
     target_include_directories(HexEditor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/rust/hexcore)
     target_link_libraries(HexEditor PRIVATE hexcore)
     if(WIN32)
-        # Rust std 在 MSVC 下的系统库需求（Windows 上尚未实测，见 README）
-        target_link_libraries(HexEditor PRIVATE ws2_32 userenv bcrypt advapi32 ntdll)
+        # Rust std 在 MSVC 下的系统库需求；synchronization 提供 std 的
+        # Mutex/Condvar 在 Windows 上的 futex API（WaitOnAddress 等）
+        target_link_libraries(HexEditor PRIVATE ws2_32 userenv bcrypt advapi32 ntdll synchronization)
     else()
         # Rust 静态库在 Linux/macOS 下需要 pthread / dl / m
         find_package(Threads REQUIRED)
