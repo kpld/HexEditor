@@ -1,0 +1,18 @@
+[package]
+name = "hexcore"
+version = "0.1.0"
+edition = "2021"
+description = "Rust port of HexEditor's HexFileModel (mmap + page overlay + piece table + undo)"
+license = "MIT"
+
+[lib]
+name = "hexcore"
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]
+memmap2 = "0.9"
+
+[profile.release]
+# Keep the differential test's 512 MB save/rewrite passes snappy without
+# changing semantics; debug assertions stay off in release either way.
+debug = false

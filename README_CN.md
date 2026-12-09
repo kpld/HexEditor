@@ -244,6 +244,29 @@ cmake --build build-macos --parallel
 的下标用法 — libc++ 在 C++11 模式下会拒绝，MSVC/libstdc++ 则是宽容放行）；字符串对象不能
 直接传给可变参数函数（`SStringT::Format` 的实参要 `.c_str()`，clang 会报错，MSVC/GCC 只是靠对象布局碰巧能用）。
 
+### 可选：用 Rust 内核实现文件模型
+
+文件模型（`hexmodel::HexFileModel`）有一份 Rust 移植版，位于 `rust/hexcore/`：
+设计相同（只读 mmap + 4KB 页覆盖层 + Piece 表 + 分组撤销），可观察语义与
+C++ 原版一致，通过 C ABI（`hexcore.h`）暴露。C++ 类可以构建在它之上：
+
+```bash
+cmake -S . -B build-rust -G Ninja -DCMAKE_BUILD_TYPE=Release -DHEXEDITOR_USE_RUST_CORE=ON
+cmake --build build-rust
+```
+
+开启后，CMake 会在构建期于 `rust/hexcore/` 执行 `cargo build --release`，
+改用 `src/HexFileModelRust.cpp` 替换 `src/HexFileModel.cpp`，并链入生成的
+静态库。转发层负责把类的 `wchar_t` 路径转成 ABI 的 UTF-8，并把头文件
+inline 访问器直接读取的状态与 Rust 内核保持同步。默认 OFF —— 仍是
+C++ 原生实现，不受影响。
+
+状态：已在 Linux 上验证（完整应用构建，外加一套经 C++ 类 API 驱动的
+差分测试：随机覆盖/插入/删除/截断对照参照模型、>1MB 删除撤销/重做、
+快速保存、512MB 稀疏文件）。crate 自身的测试在 `rust/hexcore/tests/`
+（`cargo test --release`）。Windows 侧的转发代码（UTF-16 转换与 CMake
+里的 Rust 系统库列表）已写好，但尚未在 Windows 上实际编译过。
+
 ---
 
 ## 5. 设计要点

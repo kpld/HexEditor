@@ -257,6 +257,33 @@ Two portability fixes came out of this verification: the project requires **C++1
 MSVC/libstdc++ let it slide), and string objects must not be passed through variadic functions
 (`SStringT::Format` arguments need `.c_str()`; clang errors where MSVC/GCC only worked by layout luck).
 
+### Optional: Rust Core for the File Model
+
+The file model (`hexmodel::HexFileModel`) also exists as a Rust port in
+`rust/hexcore/` — the same design (read-only mmap + 4 KB page overlay + piece
+table + grouped undo) and the same observable semantics, exposed through a
+C ABI (`hexcore.h`). The C++ class can be built on top of it:
+
+```bash
+cmake -S . -B build-rust -G Ninja -DCMAKE_BUILD_TYPE=Release -DHEXEDITOR_USE_RUST_CORE=ON
+cmake --build build-rust
+```
+
+With the option ON, CMake runs `cargo build --release` in `rust/hexcore/`
+during the build, compiles `src/HexFileModelRust.cpp` instead of
+`src/HexFileModel.cpp`, and links the resulting static library. The wrapper
+translates the class's `wchar_t` paths to the ABI's UTF-8 and keeps the
+state read by the header's inline accessors in sync with the Rust core.
+The default is OFF — the original C++ implementation, unchanged.
+
+Status: verified on Linux (full application build, plus a differential
+test suite driven through the C++ class API: randomized
+write/insert/delete/truncate against a reference model, >1 MB delete
+undo/redo, fast save, a 512 MB sparse file). The crate's own tests live in
+`rust/hexcore/tests/` (`cargo test --release`). The Windows side of the
+wrapper (UTF-16 conversions, the Rust system libraries listed in CMake) is
+written but has not been compiled on Windows yet.
+
 ---
 
 ## 5. Design Notes

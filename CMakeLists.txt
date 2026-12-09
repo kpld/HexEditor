@@ -15,6 +15,15 @@ cmake_minimum_required(VERSION 3.16)
 project(HexEditor LANGUAGES C CXX)
 
 # ---------------------------------------------------------------------------
+# 可选：用 Rust 内核（rust/hexcore）实现 HexFileModel
+# 默认 OFF：模型实现仍是 src/HexFileModel.cpp，构建与之前完全一致。
+# ON 时改为编译 src/HexFileModelRust.cpp（转发到 hexcore 的 C ABI），
+# 并在构建期用 cargo 编出 libhexcore 静态库后链入。需要 PATH 或
+# ~/.cargo/bin 里有 cargo。详见 README 的 “Rust 内核（可选）” 一节。
+# ---------------------------------------------------------------------------
+option(HEXEDITOR_USE_RUST_CORE "Build HexFileModel on the Rust hexcore crate" OFF)
+
+# ---------------------------------------------------------------------------
 # SOUI4 源目录
 # ---------------------------------------------------------------------------
 if(NOT DEFINED SOUI4_ROOT)
@@ -48,6 +57,42 @@ set(SOUI_ENABLE_SPY OFF CACHE BOOL "" FORCE)
 add_subdirectory(${SOUI4_ROOT} ${CMAKE_BINARY_DIR}/soui4)
 
 # ---------------------------------------------------------------------------
+# Rust 内核（可选）：构建 rust/hexcore 并选定模型实现源文件
+# ---------------------------------------------------------------------------
+set(HEX_SRC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src)
+set(HEX_MODEL_SOURCE ${HEX_SRC_DIR}/HexFileModel.cpp)
+if(HEXEDITOR_USE_RUST_CORE)
+    find_program(HEX_CARGO_EXECUTABLE NAMES cargo
+        HINTS "$ENV{HOME}/.cargo/bin" "$ENV{USERPROFILE}/.cargo/bin")
+    if(NOT HEX_CARGO_EXECUTABLE)
+        message(FATAL_ERROR "HEXEDITOR_USE_RUST_CORE=ON 需要 cargo（未在 PATH 与 ~/.cargo/bin 找到）")
+    endif()
+    set(HEXCORE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/rust/hexcore)
+    if(WIN32)
+        set(HEXCORE_LIB ${HEXCORE_DIR}/target/release/hexcore.lib)
+    else()
+        set(HEXCORE_LIB ${HEXCORE_DIR}/target/release/libhexcore.a)
+    endif()
+    # 构建期跑 cargo build --release；依赖文件变动时才重跑
+    add_custom_command(OUTPUT ${HEXCORE_LIB}
+        COMMAND ${HEX_CARGO_EXECUTABLE} build --release
+        WORKING_DIRECTORY ${HEXCORE_DIR}
+        DEPENDS ${HEXCORE_DIR}/Cargo.toml ${HEXCORE_DIR}/Cargo.lock
+                ${HEXCORE_DIR}/src/lib.rs ${HEXCORE_DIR}/src/ffi.rs
+                ${HEXCORE_DIR}/hexcore.h
+        COMMENT "cargo build --release (hexcore)"
+        VERBATIM)
+    add_custom_target(hexcore-build DEPENDS ${HEXCORE_LIB})
+    add_library(hexcore STATIC IMPORTED GLOBAL)
+    set_target_properties(hexcore PROPERTIES IMPORTED_LOCATION ${HEXCORE_LIB})
+    add_dependencies(hexcore hexcore-build)
+    set(HEX_MODEL_SOURCE ${HEX_SRC_DIR}/HexFileModelRust.cpp)
+    message(STATUS "HexFileModel: Rust 内核 (rust/hexcore)")
+else()
+    message(STATUS "HexFileModel: C++ 原生实现")
+endif()
+
+# ---------------------------------------------------------------------------
 # 主程序
 # ---------------------------------------------------------------------------
 set(HEX_SRC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -59,6 +104,14 @@ file(GLOB HEX_SOURCES CONFIGURE_DEPENDS ${HEX_SRC_DIR}/*.cpp)
 
 source_group("Header Files" FILES ${HEX_HEADERS})
 source_group("Source Files" FILES ${HEX_SOURCES})
+
+# 两个模型实现互斥：glob 会同时收进 HexFileModel.cpp 与 HexFileModelRust.cpp，
+# 按开关摘掉未选中的那个（OFF 时摘 Rust 版，源文件列表与之前逐字一致）。
+if(HEXEDITOR_USE_RUST_CORE)
+    list(REMOVE_ITEM HEX_SOURCES ${HEX_SRC_DIR}/HexFileModel.cpp)
+else()
+    list(REMOVE_ITEM HEX_SOURCES ${HEX_SRC_DIR}/HexFileModelRust.cpp)
+endif()
 
 # 头文件依赖（重要）：Makefile 生成器下，把 .h 放进 add_executable 并不构成编译依赖。
 # 改了头（尤其是增删类成员）后只有 include 链上被判定的少数 .cpp 重编，其他 TU 仍用旧的
@@ -116,6 +169,19 @@ endif()
 
 target_link_libraries(HexEditor PRIVATE soui4)
 
+if(HEXEDITOR_USE_RUST_CORE)
+    target_include_directories(HexEditor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/rust/hexcore)
+    target_link_libraries(HexEditor PRIVATE hexcore)
+    if(WIN32)
+        # Rust std 在 MSVC 下的系统库需求（Windows 上尚未实测，见 README）
+        target_link_libraries(HexEditor PRIVATE ws2_32 userenv bcrypt advapi32 ntdll)
+    else()
+        # Rust 静态库在 Linux/macOS 下需要 pthread / dl / m
+        find_package(Threads REQUIRED)
+        target_link_libraries(HexEditor PRIVATE Threads::Threads ${CMAKE_DL_LIBS} m)
+    endif()
+endif()
+
 if(MSVC)
     target_compile_options(HexEditor PRIVATE /utf-8)
 elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
@@ -171,8 +237,16 @@ endif()
 # 模型单元测试（不依赖 UI）：cmake --build . --target hexeditor-test 后运行
 # ---------------------------------------------------------------------------
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_model.cpp)
-add_executable(hexeditor-test tools/test_model.cpp src/HexFileModel.cpp)
+add_executable(hexeditor-test tools/test_model.cpp ${HEX_MODEL_SOURCE})
 target_include_directories(hexeditor-test PRIVATE ${HEX_SRC_DIR})
+if(HEXEDITOR_USE_RUST_CORE)
+    target_include_directories(hexeditor-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/rust/hexcore)
+    target_link_libraries(hexeditor-test PRIVATE hexcore)
+    if(NOT WIN32)
+        find_package(Threads REQUIRED)
+        target_link_libraries(hexeditor-test PRIVATE Threads::Threads ${CMAKE_DL_LIBS} m)
+    endif()
+endif()
 if(NOT WIN32)
     target_include_directories(hexeditor-test PRIVATE ${SOUI4_ROOT}/swinx/include)
     # 测试文件直接调用 Win32 文件 API，非 Windows 下实现在 swinx 里，必须链接
