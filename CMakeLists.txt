@@ -74,8 +74,21 @@ if(HEXEDITOR_USE_RUST_CORE)
         set(HEXCORE_LIB ${HEXCORE_DIR}/target/release/libhexcore.a)
     endif()
     # 构建期跑 cargo build --release；依赖文件变动时才重跑
+    set(HEX_CARGO_COMMAND ${HEX_CARGO_EXECUTABLE} build --release)
+    if(WIN32 AND CMAKE_LINKER)
+        # Windows 上 rustc 按 PATH 找 link.exe，Git Bash 自带的 GNU link
+        # （/usr/bin/link）会遮蔽 MSVC 的 link.exe 并导致 cargo 链接失败；
+        # 把 CMake 已探明的 MSVC 链接器路径显式告诉 cargo。
+        if(CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "ARM64")
+            set(HEX_CARGO_LINKER_VAR CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER)
+        else()
+            set(HEX_CARGO_LINKER_VAR CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER)
+        endif()
+        set(HEX_CARGO_COMMAND ${CMAKE_COMMAND} -E env
+            "${HEX_CARGO_LINKER_VAR}=${CMAKE_LINKER}" ${HEX_CARGO_COMMAND})
+    endif()
     add_custom_command(OUTPUT ${HEXCORE_LIB}
-        COMMAND ${HEX_CARGO_EXECUTABLE} build --release
+        COMMAND ${HEX_CARGO_COMMAND}
         WORKING_DIRECTORY ${HEXCORE_DIR}
         DEPENDS ${HEXCORE_DIR}/Cargo.toml ${HEXCORE_DIR}/Cargo.lock
                 ${HEXCORE_DIR}/src/lib.rs ${HEXCORE_DIR}/src/ffi.rs
