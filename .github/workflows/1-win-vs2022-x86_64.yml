@@ -1,8 +1,14 @@
 name: win-VS2022-build (x86_64)
 
 # 只手动触发：Actions 页面左侧点这个 → Run workflow，只跑本平台。
+# use_rust_core 勾选后，HexFileModel 换成 rust/hexcore 的 Rust 内核构建。
 on:
   workflow_dispatch:
+    inputs:
+      use_rust_core:
+        description: '用 Rust 内核 (HEXEDITOR_USE_RUST_CORE=ON)'
+        type: boolean
+        default: false
 
 jobs:
   build:
@@ -37,9 +43,24 @@ jobs:
           arch: x64
           vsversion: '2022'       # 明确锁定 VS2022，不让它默认挑最新版
 
+      - name: Setup Rust (use_rust_core 时)
+        if: ${{ inputs.use_rust_core }}
+        shell: bash
+        run: |
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          cargo --version
+
       - name: Configure
         shell: bash
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: |
+          RUST_FLAG="-DHEXEDITOR_USE_RUST_CORE=OFF"
+          if [ "${{ inputs.use_rust_core }}" = "true" ]; then RUST_FLAG="-DHEXEDITOR_USE_RUST_CORE=ON"; fi
+          echo "Configure with $RUST_FLAG"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release $RUST_FLAG
 
       - name: Build
         shell: bash
