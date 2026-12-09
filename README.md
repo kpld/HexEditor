@@ -34,6 +34,8 @@ A 30.5 GB VirtualBox disk image (`Ubuntu.vdi`) open in the editor: memory-mapped
 | Navigation | Ctrl+G go to offset (supports `0x` hex), F3 find next |
 | Inspector | Right-hand pane shows live 8/16/32/64-bit unsigned and signed values of the same widths, Float32/64, and the character |
 | Status bar | File size, cursor offset, selection length, current edit mode |
+| Tabs | Multiple files open in tabs; right-click a tab for its close menu, double-click the empty tab strip to create a document, ◀ ▶ scroll buttons + ▾ open-file list when tabs overflow |
+| View | Toolbar / status bar show-hide toggles (View menu; the editing area re-lays out and expands when a bar is hidden, leaving no empty band) |
 | Theming | Light / dark themes (switched from the View menu, remembered in `HexEditor.ini`), covering the hex area, caption bar, menu bar, toolbar, tab bar, status bar and data inspector, **including the drop-down popups of the main menu and the tab bar ▾** (all redrawn with SOUI's own `SMenuEx`) |
 
 Keyboard shortcuts:
@@ -79,26 +81,38 @@ guarantees matches that straddle window boundaries are found; Boyer–Moore–Ho
 ```
 HexEditor/
 ├── CMakeLists.txt          Build entry point (add_subdirectory(soui4) + this project's targets)
-├── README.md
-├── README_CN.md
+├── README.md / README_CN.md
+├── LICENSE
 ├── patches/                Patches for the pinned SOUI + swinx commits (required to build, see §4)
-├── soui4/                  SOUI4 sources (github.com/soui4/soui, or gitee.com/setoutsoft/soui4 in China)
+├── docs/images/            README screenshots
+├── tools/                  Model test (test_model.cpp) and self-check scripts (verify_*.py, etc.)
+├── .github/workflows/      8 manually triggered workflows (Win VS2022/VS2026 × x86_64/arm64, Linux ×2, macOS ×2)
+├── soui4/                  SOUI4 sources (fetched at build time, not in this repo, see §4)
 ├── src/
 │   ├── HexFileModel.h/.cpp mmap + page overlay + sparse edit pieces + undo stack + save
 │   ├── HexSearch.h/.cpp    Boyer–Moore–Horspool background search
 │   ├── HexView.h/.cpp      Custom SOUI control: three-pane painting, mouse/keyboard, scrolling, editing
-│   ├── MainFrame.h/.cpp    Main window: toolbar, find bar, status bar, file dialogs
+│   ├── MainFrame.h/.cpp    Main window: toolbar, tabs, status bar, file dialogs
 │   ├── InspectorWnd.h/.cpp Data inspector window
+│   ├── FindWnd.h           Find window           PromptWnd.h  Prompt dialogs
+│   ├── AboutWnd.h          About window (self-drawn on all platforms)
 │   ├── Theme.h/.cpp        Light/dark theme definitions and application
 │   ├── I18n.h/.cpp         Chinese/English UI language switching
-│   ├── AboutWnd.h          About dialog          FindWnd.h   Find window
-│   ├── PromptWnd.h         Prompt dialogs        CrtCompat.h CRT compatibility shims
+│   ├── GlyphCompat.h       Segoe MDL2 glyph replacement on non-Windows (see §5)
+│   ├── CrtCompat.h         CRT compatibility shims
+│   ├── HexEditor.rc        Windows resource script (embeds app.manifest)
+│   ├── app.manifest        supportedOS declaration
+│   ├── app_icon.ico        exe icon
 │   ├── main.cpp            SOUI application initialization and entry point
 │   └── resource.h
 └── uires/
     ├── uires.idx           Resource index
     ├── uidef/init.xml      Font/color/style definitions
-    ├── layout/main.xml     Main window layout
+    ├── layout/             Five layouts: main / find / inspector / about / prompt
+    ├── smenu/              8 menu files (file/edit/search/view/window/help + bpr + tablist)
+    ├── lang/               Chinese/English language tables (lang_zh.xml / lang_en.xml)
+    ├── svg/                App icon and dark-skin SVGs (dropbtn / menu / scrollbar, etc.)
+    ├── image/              app_icon.ico / .png
     └── values/*.xml        Strings/colors/skins
 ```
 
@@ -223,8 +237,8 @@ and both the default menu painting branch and cairo's `TextLayoutEx` handle `\t`
 
 ### macOS Build (arm64, verified via GitHub Actions)
 
-macOS is verified by `.github/workflows/macos-build.yml` on every push: it fetches the pinned SOUI + swinx,
-applies the `patches/` patches, builds with clang/Ninja, and runs a 10 s launch smoke test.
+macOS is verified by workflows 7 and 8 in `.github/workflows/` (x86_64 / arm64, manually triggered):
+they fetch the pinned SOUI + swinx, apply the `patches/` patches, build with clang/Ninja, and run a 10 s launch smoke test.
 To reproduce locally on a Mac:
 
 ```bash
@@ -297,6 +311,19 @@ MSVC/libstdc++ let it slide), and string objects must not be passed through vari
 > So `RebuildMenuSkins()` is called exactly once, in `OnInitDialog` (at that point the menu window has never been shown, which is safe).
 > Cost: after switching the theme at runtime, the drop-down menus' colors only follow **on the next launch**;
 > the caption bar / menu bar / toolbar / tab bar / status bar / editing area / inspector all switch instantly.
+  - **View-menu check states**: `UpdateMenuStates()` refreshes on `EventPopMenu`, but the original `MenuCheck()` / `MenuEnable()`
+    went through `SMenuBar::GetMenu()` (the native HMENU path). With `useMenuEx="1"` that path is always `NULL`,
+    so every setting silently did nothing and the menu kept showing the `check="1"` baked into the XML.
+    It now prefers `GetMenuEx()`, keeping `GetMenu()` as the native-menu fallback; the light/dark check states are set dynamically,
+    and the hard-coded `check="1"` was removed from `menu_view.xml`.
+    The self-check script `tools/verify_menu_checks.py` toggles visibility/theme/language and captures three sets of menu BMPs.
+  - **White band left behind when hiding the toolbar / status bar in the dark theme**: `main.xml`'s root used to carry
+    the `_skin.sys.wnd.bkgnd` skin (a light background), which overrode the `colorBkgnd` written by `ApplyChromeTheme()`;
+    once a hidden bar exposed the root's background, the dark theme showed a white band. The skin was dropped in favor of
+    `colorBkgnd="#ffffff"` as the light default. The other half of the problem was that `mainarea`/`hexview` had been
+    `Move()`d to float, so the vbox no longer re-laid them out; the new `RelayoutMainArea()` recomputes the editing area's
+    top and bottom edges from the current visibility of the tab bar / toolbar / status bar, so hiding the status bar,
+    hiding the toolbar when no file is open, and window resizing no longer leave a stale-height gap.
   - The native menus' dark-mode switches are wired up too, but **proved ineffective in testing** (kept anyway — they may work on another machine):
     uxtheme's `SetPreferredAppMode`(135) / `FlushMenuThemes`(136) / `AllowDarkModeForWindow`(133), see `Theme::ApplyNativeMenuTheme()` and
     `Theme::AllowDarkWindow()`; plus the `supportedOS` declaration in `src/app.manifest`,
@@ -342,6 +369,49 @@ MSVC/libstdc++ let it slide), and string objects must not be passed through vari
   and the system immediately issues a compensating `WM_MOUSELEAVE`); `HEX_OV_OFF=1` disables the overlay entirely.
   `tools/probe_overlay.py` verifies by screenshot using `PrintWindow(PW_RENDERFULLCONTENT)` plus directly posted mouse messages.
 
+### The About Window: Self-Drawn with SOUI on All Platforms, With a Frame Shadow
+
+* `CAboutWnd` in `src/AboutWnd.h` is a standalone `SHostWnd` (`LAYOUT:XML_ABOUT`), self-drawn on every platform —
+  no native `MessageBoxIndirectW` (which only honors the system dark mode, and whose API swinx does not provide on Linux).
+  Localization goes through `RefreshText()` (the body is rebuilt with `I18n::T()` on language switch / open);
+  theming goes through `ApplyTheme()`.
+* **Frame and shadow**: the `<SOUI>` element in `about.xml` has `margin="0,0,0,0"`, while the root carries
+  `margin="4,4,4,4"` to reserve a 4px non-client area, plus `ncskin="skin_about_frame[_dark]"`. That skin in `skin.xml` is a
+  `<shape>` with a `<solid>` fill, a `<stroke>` outline and a `<shadow>`, all painted by SOUI's render layer,
+  with no dependency on the platform DWM — identical on Windows and Linux.
+  **Pitfall**: if the `<SOUI>` element's own `margin` is also set to `4,4,4,4`, it eats the space the ncskin needs
+  and the frame/shadow never appear — the window-level margin must be 0; only the root keeps its margin.
+* The title/subtitle use fixed heights `size="-2,22"` / `-2,18` (with `-2,-2` they overlap inside the vbox);
+  the OK button sets `drawFocusRect="0"` to drop the dotted focus rect and uses the light-blue `skin_find_btn`;
+  the close button uses the plain text `&#215;` (×) instead of a Segoe MDL2 PUA code point, so it never renders as a tofu block on Linux.
+* The self-check script `tools/verify_about.py` (pure ctypes, `PrintWindow` + hand-written BMP, no PIL)
+  sends `WM_COMMAND(6001)` to open the About box and captures light/dark × Chinese/English combinations to `tools/about_align_*.bmp`.
+  Pixel sampling verified: light left border `(143,148,156)`, bottom-edge shadow `(199,204,212)`;
+  dark left border `(56,56,57)`, bottom edge `(64,64,66)`.
+
+### Replacing the Segoe MDL2 Glyphs on Linux
+
+The main window's caption buttons (minimize/maximize/restore/close), the 12 toolbar buttons, the tab bar's left/right
+scroll buttons, and the close buttons of the Find/Inspector/Prompt windows all hard-code Segoe MDL2 Assets PUA code points
+in the XML (e.g. `&#xE8BB;` = close, `&#xE921;` = minimize). That font exists only on Windows;
+on Linux/macOS the PUA code points render as `.notdef` tofu blocks.
+The tab bar's right-most "open files list" button no longer uses a PUA code point at all: it writes the generic
+`&#9776;` (☰) with `font="size:12"` directly, matching CodeEditor / CodeEditor2 — the same glyph on Windows and Linux.
+
+* The approach follows CodeEditor2: on non-Windows, find each control by its button name, drop the proprietary face with
+  `SetAttribute(L"font", ...)`, then `SetWindowText()` a generic Unicode symbol. The implementation is centralized in
+  `src/GlyphCompat.h` (header-only inline, so adding a .cpp does not trigger CMake's `file(GLOB)` re-configure):
+  `ApplyMain()` handles the main window's 19 buttons, `ApplyClose()` the floating windows' close buttons, and
+  `ModeGlyph()` the `tb_mode` insert/overwrite glyph that switches at runtime (used from `SyncModeUi`).
+* Call sites: the main window's `OnInitDialog`, `FindWnd::ApplyTheme`, `InspectorWnd::ApplyTheme`, and
+  `PromptWnd::OnInitDialog`. Note that you pass `GetRoot()` (an `SHostWnd` itself cannot be cast to `SWindow*` directly).
+* **On Windows all of this is a no-op**; the native Segoe icons are unaffected. The `HEX_FORCE_GLYPH_COMPAT` macro exists only
+  so a local self-check can force the replacement branch (temporarily `#define`d at the top of the header, captured, then removed);
+  release builds never define it.
+* Self-check captures: `tools/glyph_force_main.bmp` (toolbar showing generic symbols such as − □ ✚ ↶ ↷ ✂ →),
+  `tools/glyph_force_find.bmp` (the × close button), compared against `tools/glyph_final_main.bmp`
+  (native Windows icons, no regression).
+
 ---
 
 ## 6. Known Limitations / Future Work
@@ -362,6 +432,7 @@ MSVC/libstdc++ let it slide), and string objects must not be passed through vari
 
 * `hexeditor-test` (no UI dependency): 400 rounds of randomized "overwrite / insert / delete / truncate" compared byte-for-byte against a `std::vector`
   reference model; step-by-step undo/redo verification over 120 operations; save/reopen consistency;
-  instant mmap opening of a 512 MB file and an insertion in its middle. All passing.
+  instant mmap opening of a 512 MB file and an insertion in its middle. All passing on Windows (MSVC);
+  on Linux the test builds and links, but currently exits during swinx initialization before it can run (verified 2026-12-08) — a known issue.
 * `tools/gui_smoke.py`: a real-window end-to-end run — click a hex cell → type hex characters → click Save,
   then verify that exactly one byte of the file changed.

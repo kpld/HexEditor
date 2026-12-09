@@ -77,20 +77,38 @@ Home/End 行首/行尾（Ctrl 为文件首/尾）   PageUp/PageDown 翻页
 ```
 HexEditor/
 ├── CMakeLists.txt          构建入口（add_subdirectory(soui4) + 本工程目标）
-├── README.md
+├── README.md / README_CN.md
+├── LICENSE
 ├── patches/                锁定版本 SOUI/swinx 的本地补丁（构建必需，见第 4 节）
-├── soui4/                  SOUI4 源码（gitee.com/setoutsoft/soui4）
+├── docs/images/            README 截图
+├── tools/                  模型测试（test_model.cpp）与自检脚本（verify_*.py 等）
+├── .github/workflows/      8 个手动触发工作流（Win VS2022/VS2026 × x86_64/arm64、Linux ×2、macOS ×2）
+├── soui4/                  SOUI4 源码（构建时获取，不随本仓库发布，见第 4 节）
 ├── src/
 │   ├── HexFileModel.h/.cpp mmap + 页覆盖层 + 稀疏编辑段 + 撤销栈 + 保存
 │   ├── HexSearch.h/.cpp    Boyer–Moore–Horspool 后台检索
 │   ├── HexView.h/.cpp      SOUI 自定义控件：三栏绘制、鼠标/键盘、滚动、编辑
-│   ├── MainFrame.h/.cpp    主窗口：工具栏、查找栏、状态栏、数据检查器、文件对话框
+│   ├── MainFrame.h/.cpp    主窗口：工具栏、标签页、状态栏、文件对话框
+│   ├── InspectorWnd.h/.cpp 数据检查器窗口
+│   ├── FindWnd.h           查找窗口        PromptWnd.h  提示框
+│   ├── AboutWnd.h          关于窗口（全平台自绘）
+│   ├── Theme.h/.cpp        浅色 / 深色主题定义与下发
+│   ├── I18n.h/.cpp         中英界面语言切换
+│   ├── GlyphCompat.h       非 Windows 下 Segoe MDL2 字形替换（见第 5 节）
+│   ├── CrtCompat.h         CRT 兼容垫片
+│   ├── HexEditor.rc        Windows 资源脚本（嵌入 app.manifest）
+│   ├── app.manifest        supportedOS 声明
+│   ├── app_icon.ico        exe 图标
 │   ├── main.cpp            SOUI 应用初始化与入口
 │   └── resource.h
 └── uires/
     ├── uires.idx           资源索引
     ├── uidef/init.xml      字体/颜色/样式定义
-    ├── layout/main.xml     主窗口布局
+    ├── layout/             main / find / inspector / about / prompt 五个布局
+    ├── smenu/              8 个菜单文件（file/edit/search/view/window/help + bpr + tablist）
+    ├── lang/               中英语言表（lang_zh.xml / lang_en.xml）
+    ├── svg/                应用图标与深色皮肤 SVG（dropbtn/menu/scrollbar 等）
+    ├── image/              app_icon.ico / .png
     └── values/*.xml        字符串/颜色/皮肤
 ```
 
@@ -208,7 +226,7 @@ sudo apt install zenity
 
 ### macOS 构建（arm64，已通过 GitHub Actions 验证）
 
-macOS 由 `.github/workflows/macos-build.yml` 在每次推送时验证：拉取锁定版 SOUI + swinx、
+macOS 由 `.github/workflows/` 的 7/8 号工作流（x86_64 / arm64，手动触发）验证：拉取锁定版 SOUI + swinx、
 打 `patches/` 补丁、用 clang/Ninja 编译，并做 10 秒启动冒烟测试。在 Mac 上本地复现：
 
 ```bash
@@ -283,6 +301,19 @@ cmake --build build-macos --parallel
 > 所以 `RebuildMenuSkins()` 只在 `OnInitDialog` 里调一次（那时菜单窗口还没显示过，安全）。
 > 代价：运行中切换主题后，下拉菜单的配色要**下次启动**才跟着变；
 > 标题栏/菜单栏/工具栏/标签栏/状态栏/编辑区/检查器都是即时切换的。
+  - **查看菜单的勾选态**：`UpdateMenuStates()` 在 `EventPopMenu` 时刷新，
+    但早期 `MenuCheck()` / `MenuEnable()` 用的是 `SMenuBar::GetMenu()`（原生 HMENU 路径）。
+    `useMenuEx="1"` 下这条路径恒为 `NULL`，设置全部落空，菜单就一直显示 XML 里的
+    `check="1"`。现已改为优先 `GetMenuEx()`，并保留 `GetMenu()` 作为原生菜单兜底。
+    同时补上浅色/深色的动态勾选；`menu_view.xml` 里删掉写死的 `check="1"`。
+    自检脚本 `tools/verify_menu_checks.py` 会切换显隐/主题/语言并抓三组菜单 BMP。
+  - **深色下隐藏工具栏 / 状态栏残留白条**：`main.xml` 的 root 曾挂
+    `_skin.sys.wnd.bkgnd`（浅色底皮肤），它会盖住 `ApplyChromeTheme()` 写入的
+    `colorBkgnd`；一旦隐藏条带露出 root 底色，深色模式下就是白条。已去掉该 skin，
+    改用 `colorBkgnd="#ffffff"` 作浅色默认值。另一个原因是 `mainarea`/`hexview`
+    被 `Move()` 成 float，vbox 不再自动重排；新增 `RelayoutMainArea()` 按当前
+    标签条 / 工具栏 / 状态栏可见性统一重算编辑区上下边界，隐藏状态栏、无文件
+    打开时隐藏工具栏、窗口缩放都不会再留下旧高度的空隙。
   - 原生菜单的暗色开关也接了但**实测无效**（保留着，换机器可能有用）：
     uxtheme 的 `SetPreferredAppMode`(135) / `FlushMenuThemes`(136) /
     `AllowDarkModeForWindow`(133)，见 `Theme::ApplyNativeMenuTheme()`、
@@ -329,6 +360,47 @@ cmake --build build-macos --parallel
   系统会立刻补发 `WM_MOUSELEAVE`）；`HEX_OV_OFF=1` 完全关闭浮层。
   `tools/probe_overlay.py` 用 `PrintWindow(PW_RENDERFULLCONTENT)` + 直接投递鼠标消息做截图验证。
 
+### 关于窗口：全平台 SOUI 自绘 + 边框阴影
+
+* `src/AboutWnd.h` 的 `CAboutWnd` 是独立 `SHostWnd`（`LAYOUT:XML_ABOUT`），全平台统一自绘，
+  不用原生 `MessageBoxIndirectW`（只认系统深色、Linux 的 swinx 又没有该 API）。
+  多语言走 `RefreshText()`（切语言/打开时按 `I18n::T()` 重建正文），主题走 `ApplyTheme()`。
+* **边框和阴影**：`about.xml` 的 `<SOUI>` 元素 `margin="0,0,0,0"`，root 设 `margin="4,4,4,4"`
+  让出 4px 非客户区，再挂 `ncskin="skin_about_frame[_dark]"`。该 skin 在 `skin.xml` 里是
+  `<shape>`，内含 `<solid>` 填充 + `<stroke>` 描边 + `<shadow>` 阴影，由 SOUI 渲染层画出，
+  不依赖平台 DWM，Windows/Linux 一致。
+  **坑**：如果误把 `<SOUI>` 元素本身的 `margin` 也设成 `4,4,4,4`，会吃掉 ncskin 需要的
+  空间，边框/阴影画不出来——窗口级 margin 必须是 0，只留 root 的 margin。
+* 标题/副标题用固定高度 `size="-2,22"` / `-2,18`（用 `-2,-2` 会在 vbox 里叠在一起）；
+  确定按钮 `drawFocusRect="0"` 去掉虚线焦点框 + 用浅蓝 `skin_find_btn`；
+  关闭按钮用纯文本 `&#215;`（×）而不是 Segoe MDL2 PUA 码点，Linux 下不会显示成豆腐块。
+* 自检脚本 `tools/verify_about.py`（纯 ctypes，`PrintWindow` + 手写 BMP，无 PIL）：
+  发 `WM_COMMAND(6001)` 打开关于框，抓亮/暗 + 中/英四种组合到 `tools/about_align_*.bmp`。
+  像素采样验证：浅色左边框 `(143,148,156)`、底边阴影 `(199,204,212)`；深色左边框
+  `(56,56,57)`、底边 `(64,64,66)`。
+
+### Segoe MDL2 字形的 Linux 替换
+
+主窗口标题栏（最小化/最大化/还原/关闭）、工具栏 12 个按钮、标签栏左右滚动按钮，
+以及查找/检查器/输入提示框的关闭按钮，XML 里写死的都是 Segoe MDL2 Assets 的
+PUA 码点（如 `&#xE8BB;` = 关闭、`&#xE921;` = 最小化）。该字体只有 Windows 有，
+Linux/macOS 下 PUA 码点会渲染成 `.notdef` 豆腐块。
+标签栏最右「打开的文件列表」按钮已不再用 PUA：直接写通用 `&#9776;`（☰）+ `font="size:12"`，
+与 CodeEditor / CodeEditor2 一致，Windows/Linux 显示同一图形。
+
+* 方案照 CodeEditor2：非 Windows 时按按钮 name 找到控件，`SetAttribute(L"font", ...)`
+  去掉专属 face，再 `SetWindowText()` 换成通用 Unicode 符号。实现集中在
+  `src/GlyphCompat.h`（头文件内联，避免新增 .cpp 触发 CMake 的 `file(GLOB)` 重新配置）：
+  `ApplyMain()` 处理主窗口 19 个按钮，`ApplyClose()` 处理浮窗关闭按钮，
+  `ModeGlyph()` 处理运行时切换的 `tb_mode` 插入/覆盖字形（`SyncModeUi` 里用）。
+* 调用点：主窗口 `OnInitDialog`、`FindWnd::ApplyTheme`、`InspectorWnd::ApplyTheme`、
+  `PromptWnd::OnInitDialog`。注意传 `GetRoot()`（`SHostWnd` 本身不能直接转 `SWindow*`）。
+* **Windows 下全是空操作**，原生 Segoe 图标不受影响。`HEX_FORCE_GLYPH_COMPAT` 宏仅供
+  本机自检时强制走替换分支（临时在头文件顶部 `#define`、抓图后删除），正式构建不定义。
+* 自检截图：`tools/glyph_force_main.bmp`（工具栏 − □ ✚ ↶ ↷ ✂ → 等通用符号）、
+  `tools/glyph_force_find.bmp`（关闭按钮 ×），与 `tools/glyph_final_main.bmp`
+  （Windows 原生图标，无回归）对比。
+
 ---
 
 ## 6. 已知限制 / 后续工作
@@ -349,6 +421,6 @@ cmake --build build-macos --parallel
 
 * `hexeditor-test`（不依赖 UI）：400 轮随机「覆盖写/插入/删除/截断」与 `std::vector`
   参照模型逐字节对照；120 组操作的逐步撤销/重做校验；保存/重开一致性；
-  512 MB 文件 mmap 秒开与中部插入。全部通过。
+  512 MB 文件 mmap 秒开与中部插入。以上在 Windows（MSVC）上全部通过；Linux 下可编译、链接，但运行时在 swinx 初始化阶段即退出、尚未跑起（2026-12-08 实测），属已知问题。
 * `tools/gui_smoke.py`：真实窗口端到端——点击十六进制单元格 → 输入十六进制字符 → 点保存，
   校验文件恰好一个字节被修改。
